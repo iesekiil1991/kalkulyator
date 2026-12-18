@@ -50,6 +50,7 @@ input:disabled{background:#f1f4f6;color:#8a99a8}
 .chip{appearance:none;cursor:pointer;border:1px solid var(--line-2);background:#fff;border-radius:20px;padding:5px 12px;font:500 12px "IBM Plex Mono",monospace;color:var(--ink-2)}
 .chip:hover{border-color:var(--accent);color:var(--accent)}
 .chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip[disabled]{opacity:.45;cursor:not-allowed}
 .hint{font-size:12px;color:var(--ink-2);margin-top:6px}
 .warn{color:var(--warn);font-size:12.5px;margin-top:8px}
 .inline-check{display:flex;align-items:center;gap:8px;font-size:13.5px;margin-top:10px}
@@ -281,6 +282,7 @@ body.bg-brand .card,body.bg-photo .card{box-shadow:0 10px 30px rgba(0,0,0,.20);b
         <label class="f"><span class="eyebrow">Термін розтермінування</span>
           <input id="i-months" type="number" min="0" step="1" value="24">
           <span class="chips" id="m-chips"></span>
+          <span class="chips" id="q-chips" style="margin-top:6px"></span>
           <span class="hint" id="m-hint"></span>
           <span class="hint" id="m-note" hidden></span>
         </label>
@@ -329,7 +331,7 @@ body.bg-brand .card,body.bg-photo .card{box-shadow:0 10px 30px rgba(0,0,0,.20);b
 
       <div class="headline">
         <div><span class="eyebrow">Перший внесок</span><span class="num" id="r-first">—</span><span class="uah" id="r-first-uah"></span></div>
-        <div><span class="eyebrow">Щомісяця</span><span class="num" id="r-month">—</span><span class="uah" id="r-month-uah"></span></div>
+        <div><span class="eyebrow" id="r-month-lbl">Щомісяця</span><span class="num" id="r-month">—</span><span class="uah" id="r-month-uah"></span></div>
       </div>
 
       <div class="benefit" id="r-benefit" hidden><span id="r-ben-lbl">Економія зі знижкою</span><span class="num" id="r-ben">—</span></div>
@@ -539,7 +541,21 @@ function defaults(){return{
  ]};}
 
 let cfg=defaults();
-const st={pid:"urbn37",room:1,floor:0,view:0,disc:1,firstTouched:false};
+const st={pid:"urbn37",room:1,floor:0,view:0,disc:1,fMode:"min",fSum:0,fPct:0,q:false};
+/* 18.12.2026: перший внесок зберігається при зміні строку, знижки, поверху тощо.
+   fMode: "min" — мінімальний для поточних умов; "sum" — введена сума; "pct" — обраний відсоток (перераховується під нові умови). */
+function firstWant(o){
+  if(st.fMode==="sum") return n(st.fSum);
+  if(st.fMode==="pct"&&n(o.months)>0){ const r0=computeDeal(Object.assign({},o,{firstWanted:0,noSave:true})); if(!r0||r0.full) return 0;
+    const k=n(st.fPct)/100; return r0.simple?up(r0.total*k):solveFirst(r0.area,r0.pDisc,r0.pInst,k); }
+  return 0;
+}
+/* 18.12.2026: щоквартальні платежі — коли строк кратний 3; сума договору та сама */
+const plat=k=>{k=Math.abs(k)%100;const d=k%10;return (k>10&&k<15)?"платежів":(d===1?"платіж":(d>=2&&d<=4?"платежі":"платежів"));};
+function withFreq(r){ if(!r) return r;
+  const q=!!st.q&&!r.full&&r.months>0&&r.months%3===0;
+  r.q=q; r.step=q?3:1; r.nPay=r.full?0:(q?r.months/3:r.months); r.pay=r.nPay?r.rest/r.nPay:0;
+  r.payLbl=q?"Щокварталу":"Щомісяця"; return r; }
 {const t=new Date().toISOString().slice(0,10); if(t>="2026-11-20"&&t<="2026-11-30") st.disc=6;}   // у дні «Чорної П'ятниці» — вона за замовчуванням
 
 /* ---------- утиліти ---------- */
@@ -664,16 +680,16 @@ function calc(){
   const p=prod(); if(!p) return null;
   const m=Math.round(n($("i-months").value));
   const over=m>maxMonths(p)&&$("ov-on").checked;
-  return computeDeal({p,rm:curRoom(),base:basePrice(),area:n($("i-area").value),
-    months:m,d:curDisc(p),extra:over?n($("ov-sum").value):0,
-    firstWanted:st.firstTouched?n($("i-first").value):0});
+  const o={p,rm:curRoom(),base:basePrice(),area:n($("i-area").value),
+    months:m,d:curDisc(p),extra:over?n($("ov-sum").value):0};
+  o.firstWanted=firstWant(o);
+  return withFreq(computeDeal(o));
 }
 function scenarios(){
   const p=prod(); if(!p) return [];
   const terms=[0].concat(p.terms.map(t=>n(t.max))).filter((v,i,ar)=>ar.indexOf(v)===i);
-  const fw=st.firstTouched?n($("i-first").value):0;
-  return terms.map(m=>computeDeal({p,rm:curRoom(),base:basePrice(),area:n($("i-area").value),
-    months:m,d:curDisc(p),firstWanted:fw})).filter(Boolean);
+  return terms.map(m=>{ const o={p,rm:curRoom(),base:basePrice(),area:n($("i-area").value),months:m,d:curDisc(p)};
+    o.firstWanted=firstWant(o); return computeDeal(o); }).filter(Boolean);
 }
 /* максимальна площа під бюджет клієнта */
 function fitReal(p,rm,base,months,d,F,M,areas){   // перебір по реальних площах
@@ -812,7 +828,13 @@ function renderResult(){
   ).join("");
 
   $("r-first").textContent=usd(r.first); $("r-first-uah").textContent=uah(r.first);
-  $("r-month").textContent=r.full?"—":usd(r.monthly); $("r-month-uah").textContent=r.full?"":uah(r.monthly);
+  $("r-month-lbl").textContent=r.payLbl;
+  $("r-month").textContent=r.full?"—":usd(r.pay); $("r-month-uah").textContent=r.full?"":uah(r.pay);
+  {const qOk=!r.full&&r.months>0&&r.months%3===0;
+   $("q-chips").innerHTML=r.full?"":
+     `<button class="chip" type="button" data-q="0" aria-pressed="${!r.q}">Щомісяця</button>`+
+     `<button class="chip" type="button" data-q="1" aria-pressed="${r.q}" ${qOk?"":"disabled"}>Щокварталу${qOk?" · "+r.months/3+" "+plat(r.months/3):""}</button>`+
+     (qOk?"":`<span class="hint">щокварталу — коли строк ділиться на 3</span>`);}
   $("r-rest").textContent=usd(r.rest);
   $("r-total").textContent=usd(r.total);
   $("r-total-uah").textContent=uah(r.total);
@@ -830,16 +852,16 @@ function renderResult(){
     const share=Math.max(14,Math.min(78,r.first/r.total*100));
     $("tl-a").style.flex=`0 0 ${share}%`;
     $("tl-a").textContent=Math.round(r.first/r.total*100)+"%";
-    $("tl-b").style.setProperty("--m",r.months);
-    $("tl-b").textContent=`${r.months} × ${usd(r.monthly)}`;
+    $("tl-b").style.setProperty("--m",r.nPay);
+    $("tl-b").textContent=`${r.nPay} × ${usd(r.pay)}`;
     $("tl-r").textContent="+"+r.months+" міс";
   }else tl.hidden=true;
 
   if(document.activeElement!==$("i-first")) $("i-first").value=Math.round(r.first);
   $("i-first").disabled=r.full;
   $("f-chips").innerHTML=r.full?"":
-    `<button class="chip" type="button" data-p="min">Мінімум ${usd(r.minFirst)}</button>`+
-    [30,50,70].map(p=>`<button class="chip" type="button" data-p="${p}">${p}%</button>`).join("")+
+    `<button class="chip" type="button" data-p="min" aria-pressed="${st.fMode==="min"}">Мінімум ${usd(r.minFirst)}</button>`+
+    [30,50,70].map(p=>`<button class="chip" type="button" data-p="${p}" aria-pressed="${st.fMode==="pct"&&n(st.fPct)===p}">${p}%</button>`).join("")+
     "";
   $("f-hint").textContent=r.full?"":(r.simple
     ? `${fmt(r.first/r.total*100)}% від вартості квартири`
@@ -879,7 +901,7 @@ function buildPrint(r,rate){
        ["Ціна за м²",usd(r.pDisc),"при 100% оплаті"],
        ["Площа",fmt(r.area)+" м²",esc(unitName())]]
     : [["Перший внесок",usd(r.first),uah(r.first)],
-       ["Щомісяця",usd(r.monthly),r.months+" платежів"],
+       [r.payLbl,usd(r.pay),r.nPay+" "+plat(r.nPay)],
        ["Вартість квартири",usd(r.total),rate>0?uah(r.total):""]];
   const L=[];
   if(!r.full){
@@ -887,7 +909,7 @@ function buildPrint(r,rate){
     L.push(`<tr><td>Ціна 1 м² у розтермінування</td><td>${usd(r.pInst)}</td></tr>`);
     L.push(`<tr><td>Середня ціна 1 м² за договором</td><td>${usd(r.avg)}</td></tr>`);
     L.push(`<tr><td>Сума на розтермінування</td><td>${usd(r.rest)}</td></tr>`);
-    L.push(`<tr><td>Термін розтермінування</td><td>${r.months} міс</td></tr>`);
+    L.push(`<tr><td>Термін розтермінування</td><td>${r.months} міс${r.q?" · щокварталу, "+r.nPay+" "+plat(r.nPay):""}</td></tr>`);
     const dt=payDates(r);
     if(dt) L.push(`<tr><td>Платежі з / по</td><td>${dmy(dt.start)} — ${dmy(dt.end)}</td></tr>`);
   }else{
@@ -920,7 +942,7 @@ function payDates(r){
   const v=$("i-date").value;
   const d0=v?new Date(v+"T00:00:00"):new Date();
   if(!r||r.full||r.months<=0) return null;
-  return{start:addMonths(d0,1),end:addMonths(d0,r.months)};
+  return{start:addMonths(d0,r.q?3:1),end:addMonths(d0,r.months)};
 }
 function renderCompare(){
   const sc=scenarios(), w=$("cmp-wrap");
@@ -928,8 +950,8 @@ function renderCompare(){
   const cur=Math.round(n($("i-months").value));
   const head=sc.map(x=>`<th>${x.months?x.months+" міс":"100%"}</th>`).join("");
   const line=(l,f,hi)=>`<tr class="${hi?"hi":""}"><td>${l}</td>`+sc.map(x=>`<td>${f(x)}</td>`).join("")+"</tr>";
-  const fixed=st.firstTouched&&n($("i-first").value)>0;
-  w.innerHTML=`<div class="cmp-head"><span class="eyebrow">Порівняння · ${fmt(n($("i-area").value))} м² · внесок ${fixed?usd(n($("i-first").value)):"мінімальний"}</span>
+  const fLbl=st.fMode==="sum"&&n(st.fSum)>0?usd(n(st.fSum)):(st.fMode==="pct"?fmt(st.fPct)+"%":"мінімальний");
+  w.innerHTML=`<div class="cmp-head"><span class="eyebrow">Порівняння · ${fmt(n($("i-area").value))} м² · внесок ${fLbl}</span>
       <button class="btn ghost" id="b-cmpimg" style="padding:6px 11px;font-size:12px">Картинка</button></div>
     <table><thead><tr><th>Умови</th>${head}</tr></thead><tbody>
     ${line("Ціна за м²",x=>usd(x.avg))}
@@ -1006,10 +1028,11 @@ function schedule(r){
   const dt=payDates(r); if(!dt) return [];
   const v=$("i-date").value, d0=v?new Date(v+"T00:00:00"):new Date();
   const out=[]; let left=r.rest;
-  for(let i=1;i<=r.months;i++){
-    const amt=i===r.months?r2(left):r2(Math.round(r.monthly*100)/100);
+  const N=r.nPay||r.months, stp=r.step||1, pay=r.nPay?r.pay:r.monthly;
+  for(let i=1;i<=N;i++){
+    const amt=i===N?r2(left):r2(Math.round(pay*100)/100);
     left=r2(left-amt);
-    out.push({no:i,date:addMonths(d0,i),sum:amt});
+    out.push({no:i,date:addMonths(d0,i*stp),sum:amt});
   }
   return out;
 }
@@ -1070,32 +1093,32 @@ function renderSet(){
 const save=()=>store.set(cfg);
 
 /* ---------- події ---------- */
-$("i-prod").onchange=e=>{st.pid=e.target.value;st.room=0;st.floor=0;st.view=0;st.firstTouched=false;
+$("i-prod").onchange=e=>{st.pid=e.target.value;st.room=0;st.floor=0;st.view=0;
   {const p=prod(),va=p.viewAreas&&p.viewAreas[0]; if(va&&va.length===1) $("i-area").value=va[0];
    if(p.free&&p.free[0]&&p.free[0].length) st.floor=p.free[0][0];}
   $("i-manual").checked=false;$("i-price").disabled=true;renderForm();renderResult();};
-$("i-rooms").onchange=e=>{st.room=+e.target.value;st.firstTouched=false;renderForm();renderResult();};
-$("i-floor").onchange=e=>{st.floor=+e.target.value;st.firstTouched=false;renderForm();renderResult();};
-$("i-view").onchange=e=>{st.view=+e.target.value;st.firstTouched=false;
+$("i-rooms").onchange=e=>{st.room=+e.target.value;renderForm();renderResult();};
+$("i-floor").onchange=e=>{st.floor=+e.target.value;renderForm();renderResult();};
+$("i-view").onchange=e=>{st.view=+e.target.value;
   const p=prod(),va=p.viewAreas&&p.viewAreas[st.view];          // планування з фіксованою площею — підставляємо її
   if(va&&va.length===1) $("i-area").value=va[0];
   if(p.free&&p.free[st.view]&&!p.free[st.view].includes(st.floor)&&p.free[st.view].length) st.floor=p.free[st.view][0];
   renderForm();renderResult();};
-$("i-disc").onchange=e=>{st.disc=+e.target.value;st.firstTouched=false;renderForm();renderResult();};
+$("i-disc").onchange=e=>{st.disc=+e.target.value;renderForm();renderResult();};
 $("ov-on").onchange=()=>renderResult();
 $("i-manual").onchange=e=>{$("i-price").disabled=!e.target.checked;if(!e.target.checked)renderForm();renderResult();};
 ["i-area","i-months","i-price","i-rate","i-client","i-date","ov-sum"].forEach(id=>$(id).addEventListener("input",renderResult));
-$("i-first").addEventListener("input",()=>{st.firstTouched=true;renderResult();});
+$("i-first").addEventListener("input",()=>{const v=n($("i-first").value);
+  if(v>0){st.fMode="sum";st.fSum=v;}else{st.fMode="min";st.fSum=0;} renderResult();});
+$("q-chips").onclick=e=>{const b=e.target.closest(".chip");if(!b||b.disabled)return;st.q=b.dataset.q==="1";renderResult();};
 $("area-chips").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;
-  $("i-area").value=b.dataset.a;st.firstTouched=false;renderResult();};
+  $("i-area").value=b.dataset.a;renderResult();};
 $("m-chips").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;
-  $("i-months").value=b.dataset.m;st.firstTouched=false;renderResult();};
+  $("i-months").value=b.dataset.m;renderResult();};
 $("f-chips").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;
-  const r=calc();if(!r)return;
-  if(b.dataset.p==="min"){$("i-first").value=r.minFirst;}
-  else{const k=n(b.dataset.p)/100;
-    $("i-first").value=r.simple?up(r.total*k):solveFirst(r.area,r.pDisc,r.pInst,k);}
-  st.firstTouched=true;renderResult();};
+  if(b.dataset.p==="min"){st.fMode="min";st.fSum=0;}
+  else{st.fMode="pct";st.fPct=n(b.dataset.p);}
+  renderResult();};
 
 function tab(which){
   [["calc","panel-calc"],["pick","panel-pick"],["set","panel-set"]].forEach(([k,pid])=>{
@@ -1165,7 +1188,7 @@ $("b-copy").onclick=async()=>{const r=calc();if(!r)return;
     `Ціна за м²: ${usd(r.full?r.pDisc:r.avg)}`];
   if(!r.full){
     L.push(`Перший внесок: ${usd(r.first)}`,
-      `Розтермінування: ${r.months} міс × ${usd(r.monthly)}`,
+      r.q?`Розтермінування: ${r.months} міс, щокварталу ${r.nPay} × ${usd(r.pay)}`:`Розтермінування: ${r.months} міс × ${usd(r.monthly)}`,
       `Загальна вартість: ${usd(r.total)}`);
     if(r.benefit>0.5)L.push(`Економія зі знижкою ${fmt(r.benefitPct)}%: ${usd(r.benefit)}`);
   }else L.push(`Вартість при 100% оплаті: ${usd(r.total)}`);
@@ -1200,7 +1223,7 @@ $("b-save").onclick=async()=>{
   const r=calc(); if(!r) return;
   hist.unshift({when:new Date().toLocaleDateString("uk-UA"),client:$("i-client").value.trim(),
     pid:r.p.id,pname:r.p.name,room:st.room,floor:st.floor,view:st.view,disc:st.disc,
-    area:r.area,months:r.months,first:r.first,total:r.total,date:$("i-date").value});
+    area:r.area,months:r.months,first:r.first,total:r.total,date:$("i-date").value,q:!!r.q});
   hist=hist.slice(0,20); await saveHist(); renderHist(); toast("Розрахунок збережено");
 };
 $("hist-list").addEventListener("click",e=>{
@@ -1210,7 +1233,7 @@ $("hist-list").addEventListener("click",e=>{
   st.pid=h.pid; st.room=h.room||0; st.floor=h.floor||0; st.view=h.view||0; st.disc=h.disc||0;
   $("i-area").value=h.area; $("i-months").value=h.months; $("i-client").value=h.client||"";
   if(h.date)$("i-date").value=h.date;
-  $("i-first").value=Math.round(h.first); st.firstTouched=true;
+  $("i-first").value=Math.round(h.first); st.fMode="sum"; st.fSum=Math.round(h.first); st.q=!!h.q;
   tab("calc"); toast("Розрахунок відновлено");
   window.scrollTo({top:0,behavior:"smooth"});
 });
@@ -1383,14 +1406,14 @@ async function makeImage(){
     try{c.letterSpacing="1.6px";}catch(e){}
     c.fillStyle="#3c4f63"; c.font=F(500,12,MONO);
     c.fillText("ПЕРШИЙ ВНЕСОК",PAD+16,y+22);
-    c.fillText("ЩОМІСЯЦЯ",PAD+bw+30,y+22);
+    c.fillText(r.payLbl.toUpperCase(),PAD+bw+30,y+22);
     try{c.letterSpacing="0px";}catch(e){}
     c.fillStyle=INK; c.font=F(600,27,MONO);
     c.fillText(usd(r.first),PAD+16,y+56);
-    c.fillText(usd(r.monthly),PAD+bw+30,y+56);
+    c.fillText(usd(r.pay),PAD+bw+30,y+56);
     y+=96;
     c.fillStyle="#3c4f63"; c.font=F(400,17);
-    c.fillText(`Розтермінування ${r.months} міс`,PAD,y);
+    c.fillText(`Розтермінування ${r.months} міс${r.q?" · щокварталу "+r.nPay+" "+plat(r.nPay):""}`,PAD,y);
     c.fillStyle=INK; c.font=F(500,18,MONO);
     right(usd(r.rest),W-PAD,y);
     c.strokeStyle="#e4e9ee"; c.beginPath(); c.moveTo(PAD,y+14); c.lineTo(W-PAD,y+14); c.stroke();
@@ -1536,7 +1559,7 @@ async function makeShort(){
   let y=heroH+70;
   const cells=r.full
     ? [["Вартість квартири",usd(r.total),""],["Ціна за м²",usd(r.pDisc),"при 100% оплаті"]]
-    : [["Перший внесок",usd(r.first),""],["Щомісяця",usd(r.monthly),`${r.months} платежів`],["Вартість",usd(r.total),""]];
+    : [["Перший внесок",usd(r.first),""],[r.payLbl,usd(r.pay),`${r.nPay} ${plat(r.nPay)}`],["Вартість",usd(r.total),""]];
   const cw=(W-PAD*2)/cells.length;
   cells.forEach(([l,v,sub],i)=>{
     const x=PAD+cw*i+cw/2;
